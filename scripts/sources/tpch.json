@@ -1,0 +1,125 @@
+{
+  "catalog": "tpch",
+  "schema": "tiny",
+  "tables": {
+    "customer": {
+      "key": [
+        "custkey"
+      ],
+      "columns": [
+        "custkey bigint",
+        "name varchar(25)",
+        "address varchar(40)",
+        "nationkey bigint",
+        "phone varchar(15)",
+        "acctbal double",
+        "mktsegment varchar(10)",
+        "comment varchar(117)"
+      ]
+    },
+    "orders": {
+      "key": [
+        "orderkey"
+      ],
+      "columns": [
+        "orderkey bigint",
+        "custkey bigint",
+        "orderstatus varchar(1)",
+        "totalprice double",
+        "orderdate date",
+        "orderpriority varchar(15)",
+        "clerk varchar(15)",
+        "shippriority integer",
+        "comment varchar(79)"
+      ]
+    },
+    "lineitem": {
+      "key": [
+        "orderkey",
+        "linenumber"
+      ],
+      "columns": [
+        "orderkey bigint",
+        "partkey bigint",
+        "suppkey bigint",
+        "linenumber integer",
+        "quantity double",
+        "extendedprice double",
+        "discount double",
+        "tax double",
+        "returnflag varchar(1)",
+        "linestatus varchar(1)",
+        "shipdate date",
+        "commitdate date",
+        "receiptdate date",
+        "shipinstruct varchar(25)",
+        "shipmode varchar(10)",
+        "comment varchar(44)"
+      ]
+    },
+    "part": {
+      "key": [
+        "partkey"
+      ],
+      "columns": [
+        "partkey bigint",
+        "name varchar(55)",
+        "mfgr varchar(25)",
+        "brand varchar(10)",
+        "type varchar(25)",
+        "size integer",
+        "container varchar(10)",
+        "retailprice double",
+        "comment varchar(23)"
+      ]
+    },
+    "partsupp": {
+      "key": [
+        "partkey",
+        "suppkey"
+      ],
+      "columns": [
+        "partkey bigint",
+        "suppkey bigint",
+        "availqty integer",
+        "supplycost double",
+        "comment varchar(199)"
+      ]
+    },
+    "supplier": {
+      "key": [
+        "suppkey"
+      ],
+      "columns": [
+        "suppkey bigint",
+        "name varchar(25)",
+        "address varchar(40)",
+        "nationkey bigint",
+        "phone varchar(15)",
+        "acctbal double",
+        "comment varchar(101)"
+      ]
+    },
+    "nation": {
+      "key": [
+        "nationkey"
+      ],
+      "columns": [
+        "nationkey bigint",
+        "name varchar(25)",
+        "regionkey bigint",
+        "comment varchar(152)"
+      ]
+    },
+    "region": {
+      "key": [
+        "regionkey"
+      ],
+      "columns": [
+        "regionkey bigint",
+        "name varchar(25)",
+        "comment varchar(152)"
+      ]
+    }
+  }
+}

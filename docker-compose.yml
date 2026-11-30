@@ -1,6 +1,6 @@
 services:
   trino:
-    image: ${TRINO_IMAGE:-trinodb/trino:latest}
+    image: ${TRINO_IMAGE:-trinodb/trino:484}
     container_name: trino
     ports:
       - "${TRINO_PORT:-8080}:8080"
@@ -18,7 +18,7 @@ services:
       - WAREHOUSE_BUCKET=${WAREHOUSE_BUCKET:-warehouse}
 
   rest:
-    image: ${REST_IMAGE:-apache/iceberg-rest-fixture}
+    image: ${REST_IMAGE:-apache/iceberg-rest-fixture:1.10.1}
     container_name: iceberg-rest
     user: "0:0"
     volumes:
@@ -34,7 +34,7 @@ services:
       - CATALOG_WAREHOUSE=s3://${WAREHOUSE_BUCKET:-warehouse}/
       - CATALOG_IO__IMPL=org.apache.iceberg.aws.s3.S3FileIO
       - CATALOG_S3_ENDPOINT=http://minio:9000
-      - CATALOG_URI=jdbc:sqlite:file:/data/iceberg_catalog.db
+      - "CATALOG_URI=jdbc:sqlite:file:/data/iceberg_catalog.db?journal_mode=WAL&busy_timeout=15000"
 
   minio:
     build:
@@ -83,9 +83,58 @@ services:
       tail -f /dev/null
       "
 
+  airflow-db:
+    image: postgres:16.14
+    profiles: [airflow]
+    environment:
+      POSTGRES_DB: airflow
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:-airflow_local}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - airflow_db:/var/lib/postgresql/data
+    networks:
+      - airflow_net
+
+  airflow:
+    image: apache/airflow:3.3.1
+    profiles: [airflow]
+    command: standalone
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      # The shared Iceberg REST catalog uses SQLite. Run one Airflow task at a time.
+      AIRFLOW__CORE__PARALLELISM: "1"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql://airflow:${AIRFLOW_DB_PASSWORD:-airflow_local}@airflow-db:5432/airflow
+      PYTHONPATH: /opt/tpch_project
+      TRINO_URL: http://trino:8080
+      TRINO_USER: airflow
+      WAREHOUSE_BUCKET: ${WAREHOUSE_BUCKET:-warehouse}
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT:-8082}:8080"
+    volumes:
+      - airflow_home:/opt/airflow
+      - ./dags:/opt/airflow/dags:ro
+      - ./scripts:/opt/tpch_project/scripts:ro
+      - ./sql:/opt/tpch_project/sql:ro
+    networks:
+      - iceberg_net
+      - airflow_net
+
 networks:
   iceberg_net:
+  airflow_net:
 
 volumes:
   minio_data:
   rest_data:
+  airflow_db:
+  airflow_home:
