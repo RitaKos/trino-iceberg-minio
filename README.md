@@ -1,6 +1,6 @@
 # Прототип Lakehouse
 
-Локальный стенд на Trino, Iceberg, MinIO и Airflow. Источник — восемь таблиц `tpch.tiny`.
+Локальный стенд на Trino, Iceberg, MinIO, Airflow и Superset. Источник — восемь таблиц `tpch.tiny`.
 
 ## Документация данных
 
@@ -13,8 +13,15 @@
 - **Airflow.** Откройте [localhost:8082](http://localhost:8082) и войдите как `admin`. Пайплайны находятся в меню **DAGs**. После запуска Airflow получите пароль из корня репозитория командой `docker compose --profile airflow exec airflow cat simple_auth_manager_passwords.json.generated`.
 - **Trino и DBeaver.** [Trino Web UI](http://localhost:8080/ui/) показывает состояние запросов. Для работы с таблицами в DBeaver создайте подключение с драйвером **Trino**, хостом `localhost`, портом `8080`, каталогом `iceberg` и пользователем `trino`. Пароль оставьте пустым и нажмите **Проверить соединение**.
 - **MinIO.** Откройте [localhost:9001](http://localhost:9001). С настройками по умолчанию логин `admin`, пароль `password`. В бакете `warehouse` находятся пути `staging/tpch/`, `data_vault/` и `data_mart/`.
+- **Superset.** Откройте [Sales Report](http://127.0.0.1:8088/superset/dashboard/sales-report/) и войдите как `admin`. Получите пароль из корня репозитория.
+
+  ```bash
+  docker compose --profile superset exec superset sh -c 'cat "$SUPERSET_HOME/admin-password"'
+  ```
 
 ## Запуск и инициализация
+
+### Ручной запуск
 
 1. Запустите Docker Desktop и выполните команду в терминале.
 
@@ -23,36 +30,37 @@
    ```
 
 2. Дождитесь запуска [Trino](http://localhost:8080/ui/) и появления бакета `warehouse` в [MinIO](http://localhost:9001/).
-3. Выполните команду для создания структуры Data Vault.
+3. В Airflow запустите DAG `tpch_staging` с пустым `batch_id` и дождитесь успешного завершения. В схеме `iceberg.staging` появятся таблицы источника и результаты DQ в `dq_results`. Статус батча в `load_batches` — `READY`.
+4. Запустите DAG `staging_to_data_vault` без параметров и дождитесь успешного завершения. В схеме `iceberg.data_vault` появятся данные модели и результаты DQ в `dq_results`. Статус того же батча в `load_batches` — `LOADED`.
+5. Запустите DAG `data_vault_to_data_mart` без параметров и дождитесь успешного завершения. В схеме `iceberg.data_mart` появятся `dim_customer`, `fct_order`, `fct_customer_balance` и результаты DQ в `dq_results`. В `load_state` сохраняется время, до которого обработаны данные Data Vault.
+6. Запустите Superset для просмотра Sales Report.
 
    ```bash
-   docker compose exec -T trino trino < sql/models/data_vault/create_tables.sql
+   docker compose --profile superset up --build --wait --wait-timeout 240 superset
    ```
-
-4. В Airflow запустите DAG `tpch_staging` с пустым `batch_id` и дождитесь успешного завершения. В схеме `iceberg.staging` появятся таблицы источника и результаты DQ в `dq_results`. Статус батча в `load_batches` — `READY`.
-5. Запустите DAG `staging_to_data_vault` без параметров и дождитесь успешного завершения. В схеме `iceberg.data_vault` появятся данные модели и результаты DQ в `dq_results`. Статус того же батча в `load_batches` — `LOADED`.
-6. Запустите DAG `data_vault_to_data_mart` без параметров и дождитесь успешного завершения. В схеме `iceberg.data_mart` появятся `dim_customer`, `fct_order`, `fct_customer_balance` и результаты DQ в `dq_results`. В `load_state` сохраняется время, до которого обработаны данные Data Vault.
 
 ## DAG
 
-Airflow выполняет по одной задаче на весь стенд, чтобы записи трёх DAG не конкурировали за SQLite-каталог Iceberg. Каждая запись в одну таблицу атомарна. Staging и Data Vault публикуют батч через реестр после DQ. Data Mart обновляет контрольное время после DQ, а прямые SELECT из витрин видят изменения по мере записи отдельных таблиц.
-
 **`tpch_staging`**
 
+- Задача `init` создаёт таблицы staging и регистрирует батч.
 - Пустой `batch_id` создаёт снимок. Указанный `batch_id` повторно проверяет уже сохранённый снимок.
 - Для восьми таблиц выполняет `dq_pre → load → dq_post`. Проверяет схему, объём, заполненность и уникальность ключей, метаданные и число вставок.
 - После DQ сохраняет хеши таблиц и присваивает батчу `READY`.
 
 **`staging_to_data_vault`**
 
-- Запускается без параметров. Берёт необработанные батчи по порядку внутри каждого источника. Если очередной батч ещё не `READY`, пишет его ID в лог и останавливает обработку источника.
+- Задача `init` создаёт таблицы Data Vault.
+- Запускается без параметров. В графе видны отдельные задачи по таблицам, DQ и публикация.
+- Обрабатывает по одному батчу на источник за запуск. Если очередь ещё не пуста, автоматически запускает следующий прогон.
 - Совпавшие по хешам снимки помечает `NO_CHANGES`. Из изменившихся таблиц добавляет новые ключи и связи, а в сателлиты — версии с новым `hash_diff`.
 - Проверяет уникальность, полноту ключей и связи. После DQ ставит `LOADED`.
 - Профиль клиента, ПД и баланс загружаются в три отдельных сателлита.
 
 **`data_vault_to_data_mart`**
 
-- Создаёт таблицы и читает опубликованные данные Data Vault. Собирает историческое измерение клиентов, добавляет наблюдения баланса и пересчитывает затронутые заказы.
+- Задача `init` создаёт таблицы Data Mart и определяет окно загрузки.
+- Читает опубликованные данные Data Vault. Собирает историческое измерение клиентов, добавляет наблюдения баланса и пересчитывает затронутые заказы.
 - Задача `dq_results` проверяет ключи, интервалы, полноту и суммы. Результаты `PASS` и `FAIL` сохраняются в `dq_results`. При успехе обновляется контрольное время в `load_state`.
 
 ### Как восстановить загрузку после падения
@@ -85,11 +93,12 @@ Airflow выполняет по одной задаче на весь стенд
 | [`sql/tech_check/`](sql/tech_check/) | В staging хранятся DDL служебных таблиц и запросы к реестру, состоянию и хешам батчей. В Data Vault — очередь и статусы батчей. В Data Mart — чтение и сохранение окна загрузки |
 | [`sql/dq_check/`](sql/dq_check/) | Правила DQ, запись результатов и запросы для диагностики [staging](sql/dq_check/staging/inspect_batches.sql) и [Data Mart](sql/dq_check/data_mart/inspect_marts.sql) |
 | [`sql/common/`](sql/common/) | Фильтр [батча staging](sql/common/staging/batch_filter.sql) и выборка [опубликованных батчей Data Vault](sql/common/data_mart/published_batches.sql) |
+| [`superset/`](superset/) | Сборка Superset, SQL датасета и настройка Sales Report |
 | [`docs/`](docs/) | Описание TPC-H, модели, ER-диаграммы и метаданные для каталога |
 
 ## Как подключить новый источник
 
 1. Опишите каталог, схему, поля и ключи в `scripts/sources/<источник>.json`. Добавьте DDL в `sql/models/staging/<источник>/create_tables.sql`.
-2. Добавьте загрузчик staging по примеру `scripts/load_staging.py` и подключите в нём описание и DDL нового источника. Добавьте SQL в `sql/query/staging/<источник>/`, проверки в `sql/dq_check/staging/<источник>/` и DAG в `dags/`. Задайте шаблон `batch_id` для нового источника и публикацию `READY` после DQ.
-3. Добавьте SQL маппинга и DQ в `sql/query/data_vault/<источник>/` и `sql/dq_check/data_vault/<источник>/`. При необходимости дополните DDL Data Vault. Зарегистрируйте в `SOURCE_MAPPINGS` файла `scripts/load_data_vault.py` код источника, каталог SQL, шаблон батча, объекты загрузки, проверки и функции расчёта хешей снимка.
-4. Если источник нужен в витринах, обновите SQL и DQ Data Mart и подключите его в `dags/data_vault_to_data_mart.py`. Текущий DAG витрин обрабатывает TPC-H.
+2. Добавьте загрузчик по примеру `scripts/load_staging.py` и DAG в `dags/`. Положите SQL загрузки в `sql/query/staging/<источник>/`, а проверки в `sql/dq_check/staging/<источник>/`. Регистрируйте батчи в общем `iceberg.staging.load_batches` с отдельным префиксом `batch_id` для источника. Присваивайте статус `READY` после DQ.
+3. Добавьте SQL загрузки в `sql/query/data_vault/<источник>/` и проверки в `sql/dq_check/data_vault/<источник>/`. При необходимости дополните `sql/models/data_vault/create_tables.sql`. В `SOURCE_MAPPINGS` файла `scripts/load_data_vault.py` укажите код источника, каталог SQL, шаблон `batch_id`, целевые объекты, соответствие таблиц Staging целевым объектам, DQ и функции работы с хешами снимка. DAG `staging_to_data_vault` подключит источник из этого реестра.
+4. Если источник нужен в витринах, добавьте его SQL и DQ в `sql/query/data_mart/<источник>/` и `sql/dq_check/data_mart/<источник>/`. Обновите `scripts/load_data_mart.py` и `dags/data_vault_to_data_mart.py`. Сейчас в DAG указан код `TPCH`, а загрузчик и проверки используют каталоги `tpch`.

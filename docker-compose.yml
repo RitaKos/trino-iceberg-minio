@@ -1,7 +1,6 @@
 services:
   trino:
     image: ${TRINO_IMAGE:-trinodb/trino:484}
-    container_name: trino
     ports:
       - "${TRINO_PORT:-8080}:8080"
     networks:
@@ -19,7 +18,6 @@ services:
 
   rest:
     image: ${REST_IMAGE:-apache/iceberg-rest-fixture:1.10.1}
-    container_name: iceberg-rest
     user: "0:0"
     volumes:
       - rest_data:/data
@@ -42,7 +40,6 @@ services:
       args:
         MINIO_TAG: ${MINIO_TAG:-RELEASE.2025-04-22T22-12-26Z}
     image: local/minio:${MINIO_TAG:-RELEASE.2025-04-22T22-12-26Z}
-    container_name: minio
     environment:
       - MINIO_ROOT_USER=${MINIO_ROOT_USER:-admin}
       - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-password}
@@ -65,7 +62,6 @@ services:
       args:
         MC_TAG: ${MC_TAG:-RELEASE.2025-04-16T18-13-26Z}
     image: local/mc:${MC_TAG:-RELEASE.2025-04-16T18-13-26Z}
-    container_name: mc
     depends_on:
       - minio
     networks:
@@ -129,6 +125,29 @@ services:
       - iceberg_net
       - airflow_net
 
+  superset:
+    profiles: [superset]
+    build: ./superset
+    depends_on:
+      - trino
+    environment:
+      SUPERSET_HOME: /app/superset_home
+      SUPERSET_CONFIG_PATH: /opt/local/superset_config.py
+      TRINO_SQLALCHEMY_URI: trino://superset@trino:8080/iceberg/data_mart
+    entrypoint: ["/bin/sh", "/opt/local/boot.sh"]
+    ports:
+      - "127.0.0.1:${SUPERSET_PORT:-8088}:8088"
+    volumes:
+      - superset_home:/app/superset_home
+    networks:
+      - iceberg_net
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "from urllib.request import urlopen; assert urlopen('http://127.0.0.1:8088/health', timeout=3).status == 200"]
+      interval: 10s
+      timeout: 5s
+      start_period: 90s
+      retries: 12
+
 networks:
   iceberg_net:
   airflow_net:
@@ -138,3 +157,4 @@ volumes:
   rest_data:
   airflow_db:
   airflow_home:
+  superset_home:

@@ -44,6 +44,13 @@ SOURCE_MAPPINGS = {
 }
 
 
+def initialize_tables(sql_root):
+    ddl = sql_root / 'models/data_vault/create_tables.sql'
+    for statement in ddl.read_text(encoding='utf-8').split(';'):
+        if statement.strip():
+            execute(statement)
+
+
 def run_sql(sql_dir, name, params, *, section=None, dq_values=None):
     literals = {key: sql_text(value) for key, value in params.items() if value is not None}
     if 'load_date' in literals:
@@ -103,20 +110,22 @@ def prepare_batch(sql_root, source, batch_id):
     return {**batch, 'changed_tables': changed}
 
 
+def load_target(sql_root, batch, target):
+    if not batch or batch['vault_status'] in COMPLETED:
+        return None
+    mapping = SOURCE_MAPPINGS[batch['source_system_cd']]
+    if mapping['target_sources'][target] not in batch.get('changed_tables', mapping['target_sources'].values()):
+        return None
+    LOG.info('Батч %s, объект %s.', batch['batch_id'], target)
+    target_dir = sql_root / 'query/data_vault' / mapping['directory']
+    _, inserted = run_sql(target_dir, target, batch)
+    LOG.info('Объект %s: вставлено %s строк.', target, inserted)
+    return inserted or 0
+
+
 def load_group(sql_root, batch, group):
     mapping = SOURCE_MAPPINGS[batch['source_system_cd']]
-    changed = set(batch.get('changed_tables', mapping['target_sources'].values()))
-    results = {}
-    for target in mapping[group]:
-        if batch['vault_status'] in COMPLETED or mapping['target_sources'][target] not in changed:
-            results[target] = 0
-            continue
-        LOG.info('Батч %s, объект %s.', batch['batch_id'], target)
-        target_dir = sql_root / 'query/data_vault' / mapping['directory']
-        _, inserted = run_sql(target_dir, target, batch)
-        results[target] = inserted
-        LOG.info('Объект %s: вставлено %s строк.', target, inserted)
-    return results
+    return {target: load_target(sql_root, batch, target) or 0 for target in mapping[group]}
 
 
 def finish_batch(sql_root, batch, status):
@@ -128,9 +137,9 @@ def finish_batch(sql_root, batch, status):
     return completed
 
 
-def validate_and_finish(sql_root, batch, dq_run_id):
-    if batch['vault_status'] in COMPLETED:
-        return
+def validate_batch(sql_root, batch, dq_run_id):
+    if not batch or batch['vault_status'] in COMPLETED:
+        return 0
     mapping = SOURCE_MAPPINGS[batch['source_system_cd']]
     checks_dir = sql_root / 'dq_check/data_vault'
     source_dir = checks_dir / mapping['directory']
@@ -145,11 +154,23 @@ def validate_and_finish(sql_root, batch, dq_run_id):
     if failures:
         raise ValueError('Проверки Data Vault не пройдены: ' + ', '.join(failures))
 
+    return len(checks)
+
+
+def publish_batch(sql_root, batch, check_count):
+    if not batch or batch['vault_status'] in COMPLETED:
+        return
+    if not check_count:
+        raise RuntimeError(f"Батч {batch['batch_id']} не прошёл проверки Data Vault.")
     finish_batch(sql_root, batch, 'LOADED')
-    LOG.info("Батч %s загружен в Data Vault. Пройдено проверок: %s.", batch['batch_id'], len(checks))
+    LOG.info('Батч %s загружен в Data Vault. Пройдено проверок: %s.', batch['batch_id'], check_count)
 
 
-def load_source(sql_root, source, attempt_id):
+def validate_and_finish(sql_root, batch, dq_run_id):
+    publish_batch(sql_root, batch, validate_batch(sql_root, batch, dq_run_id))
+
+
+def pending_batches(sql_root, source):
     mapping = SOURCE_MAPPINGS[source]
     control = sql_root / 'tech_check/data_vault'
     params = {'source_system_cd': source, 'batch_pattern': mapping['batch_pattern']}
@@ -158,6 +179,11 @@ def load_source(sql_root, source, attempt_id):
             or len({row['batch_seq'] for row in queue}) != len(queue)):
         raise RuntimeError(f'Дубли в очереди батчей {source}. Проверьте реестры staging и Data Vault.')
 
+    return queue
+
+
+def load_source(sql_root, source, attempt_id):
+    queue = pending_batches(sql_root, source)
     LOG.info('%s: батчей к обработке: %s.', source, len(queue))
     for position, pending in enumerate(queue, start=1):
         batch_id = pending['batch_id']

@@ -22,7 +22,7 @@ with DAG(
     default_args={'retries': 1, 'retry_delay': timedelta(seconds=20)},
     tags=['data_mart', 'tpch', 'dq'],
 ) as dag:
-    window = task(load_data_mart.open_window)('TPCH')
+    window = task(load_data_mart.open_window, task_id='init')('TPCH')
     dimension = task(load_data_mart.load_table, task_id='dim_customer')('dim_customer', window)
     orders = task(load_data_mart.load_table, task_id='fct_order')('fct_order', window)
     balances = task(load_data_mart.load_table, task_id='fct_customer_balance')('fct_customer_balance', window)

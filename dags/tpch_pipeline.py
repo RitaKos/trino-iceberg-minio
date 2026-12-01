@@ -42,7 +42,7 @@ def log_failure():
 
 
 @task(retries=2, retry_delay=timedelta(seconds=20))
-def init_batch():
+def init():
     context = get_current_context()
     with log_failure():
         batch = load_staging.initialize_batch(context['run_id'], context['params']['batch_id'])
@@ -85,7 +85,7 @@ def report_batch_failure():
     if states.get('publish_batch') == 'success':
         return
 
-    batch = ti.xcom_pull(task_ids='init_batch')
+    batch = ti.xcom_pull(task_ids='init')
     batch_id = batch['batch_id'] if batch else context['params']['batch_id']
     LOG.error('Сбой батча %s, запуск %s.', batch_id or 'с неизвестным ID', run_id)
     failed = sorted(task_id for task_id, state in states.items() if state == 'failed')
@@ -110,7 +110,7 @@ def report_batch_failure():
             else:
                 LOG.error('В реестре нет записи для батча %s.', batch_id)
         else:
-            LOG.error('ID батча не получен. Проверьте Logs задачи init_batch.')
+            LOG.error('ID батча не получен. Проверьте Logs задачи init.')
     except Exception:
         LOG.warning('Состояние записи и публикации не подтверждено. После восстановления Trino проверьте реестр.',
                     exc_info=True)
@@ -136,7 +136,7 @@ with DAG(
                           description='Empty for a new TPC-H snapshot. Enter an existing tpch_snapshot_… to replay it.'),
     },
 ) as dag:
-    batch = init_batch()
+    batch = init()
     post_checks = []
     pipeline_tasks = [batch]
     for source in load_staging.SOURCES:
