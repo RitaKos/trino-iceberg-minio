@@ -8,17 +8,6 @@
 2. [Модель Data Vault и метаданные для каталога](docs/data_vault_model.md) — ER-диаграмма, правила формирования ключей и JSON для импорта.
 3. [Модель Data Mart](docs/data_mart_model.md) — ER-диаграмма, гранулярность, правила расчёта и JSON для импорта.
 
-## Доступ к сервисам
-
-- **Airflow.** Откройте [localhost:8082](http://localhost:8082) и войдите как `admin`. Пайплайны находятся в меню **DAGs**. После запуска Airflow получите пароль из корня репозитория командой `docker compose --profile airflow exec airflow cat simple_auth_manager_passwords.json.generated`.
-- **Trino и DBeaver.** [Trino Web UI](http://localhost:8080/ui/) показывает состояние запросов. Для работы с таблицами в DBeaver создайте подключение с драйвером **Trino**, хостом `localhost`, портом `8080`, каталогом `iceberg` и пользователем `trino`. Пароль оставьте пустым и нажмите **Проверить соединение**.
-- **MinIO.** Откройте [localhost:9001](http://localhost:9001). С настройками по умолчанию логин `admin`, пароль `password`. В бакете `warehouse` находятся пути `staging/tpch/`, `data_vault/` и `data_mart/`.
-- **Superset.** Откройте [Sales Report](http://127.0.0.1:8088/superset/dashboard/sales-report/) и войдите как `admin`. Получите пароль из корня репозитория.
-
-  ```bash
-  docker compose --profile superset exec superset sh -c 'cat "$SUPERSET_HOME/admin-password"'
-  ```
-
 ## Запуск и инициализация
 
 ### Автоматический запуск
